@@ -5,58 +5,101 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
+let currentLoc = null;
+let currentRadius = 10;
+let userSocket = null;
+
 function initSearchMechanics() {
     if (!requireAuth('user')) return;
     injectSidebar('user');
     setActiveNav('nav-search');
 
     const searchBtn = document.getElementById('searchBtn');
-    const resultsEl = document.getElementById('searchResults');
+    
+    // Connect socket for real-time updates
+    setupSearchSocket();
 
     searchBtn?.addEventListener('click', async () => {
         searchBtn.disabled = true;
         searchBtn.innerHTML = '📍 Getting your location...';
-        resultsEl.innerHTML = '<div class="loading"><div class="spinner"></div><p>Finding nearby mechanics...</p></div>';
 
         try {
-            const loc = await getUserLocation();
-
-            searchBtn.innerHTML = '🔍 Searching mechanics...';
-
-            const mechanics = await apiRequest(`/mechanics/nearby?lat=${loc.lat}&lng=${loc.lng}&radius=10`);
-
-            if (!mechanics || mechanics.length === 0) {
-                resultsEl.innerHTML = `
-          <div class="empty-state">
-            <div class="empty-state-icon">🔍</div>
-            <h3>No mechanics found nearby</h3>
-            <p>We couldn't find any mechanics within 10 km of your location. Try again later.</p>
-          </div>
-        `;
-            } else {
-                resultsEl.innerHTML = `
-          <div style="margin-bottom: 1rem; color: var(--text-secondary); font-size: 0.9rem;">
-            Found <strong style="color: var(--accent);">${mechanics.length}</strong> mechanic${mechanics.length > 1 ? 's' : ''} within 10 km
-          </div>
-          <div class="mechanic-list">
-            ${mechanics.map(m => renderMechanicCard(m)).join('')}
-          </div>
-        `;
-            }
+            currentLoc = await getUserLocation();
+            await fetchAndRenderMechanics();
         } catch (error) {
-            resultsEl.innerHTML = `
-        <div class="empty-state">
-          <div class="empty-state-icon">⚠️</div>
-          <h3>Location access required</h3>
-          <p>${error.message}</p>
-        </div>
-      `;
+            document.getElementById('searchResults').innerHTML = `
+                <div class="empty-state">
+                  <div class="empty-state-icon">⚠️</div>
+                  <h3>Location access required</h3>
+                  <p>${error.message}</p>
+                </div>
+            `;
             showToast(error.message, 'error');
         } finally {
             searchBtn.disabled = false;
             searchBtn.innerHTML = '🔍 Find Nearby Mechanics';
         }
     });
+}
+
+function setupSearchSocket() {
+    if (typeof io !== 'undefined') {
+        const url = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' 
+            ? 'http://localhost:5000' : '/';
+        userSocket = io(url);
+        
+        userSocket.on('mechanic_status_changed', (data) => {
+            // Smart replacement logic: 
+            // When any mechanic status changes, silently refresh the list to always show active mechanics
+            if (currentLoc) {
+                console.log('Mechanic real-time status change detected. Refreshing list...', data);
+                fetchAndRenderMechanics(true);
+            }
+        });
+    }
+}
+
+async function fetchAndRenderMechanics(isSilent = false) {
+    if (!currentLoc) return;
+    const resultsEl = document.getElementById('searchResults');
+    
+    if (!isSilent) {
+        resultsEl.innerHTML = '<div class="loading"><div class="spinner"></div><p>Finding available mechanics...</p></div>';
+    }
+
+    try {
+        const mechanics = await apiRequest(`/available-mechanics?lat=${currentLoc.lat}&lng=${currentLoc.lng}&radius=${currentRadius}`);
+
+        if (!mechanics || mechanics.length === 0) {
+            resultsEl.innerHTML = `
+              <div class="empty-state">
+                <div class="empty-state-icon">🔍</div>
+                <h3>No available mechanics found</h3>
+                <p>We couldn't find any online mechanics within ${currentRadius} km. Try again later.</p>
+              </div>
+            `;
+        } else {
+            resultsEl.innerHTML = `
+              <div style="margin-bottom: 1rem; color: var(--text-secondary); font-size: 0.9rem;">
+                Found <strong style="color: var(--success, #22c55e);">${mechanics.length} Available</strong> mechanic${mechanics.length > 1 ? 's' : ''} near you
+              </div>
+              <div class="mechanic-list">
+                ${mechanics.map(m => renderMechanicCard(m)).join('')}
+              </div>
+            `;
+        }
+    } catch (error) {
+        if (!isSilent) {
+            resultsEl.innerHTML = `
+                <div class="empty-state">
+                  <div class="empty-state-icon">⚠️</div>
+                  <h3>Error fetching mechanics</h3>
+                  <p>${error.message}</p>
+                </div>
+            `;
+            showToast(error.message, 'error');
+        }
+    }
 }
 
 function renderMechanicCard(mechanic) {

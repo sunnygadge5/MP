@@ -23,6 +23,7 @@ const mechanicSchema = new mongoose.Schema({
     },
     role: { type: String, default: 'mechanic' },
     isBanned: { type: Boolean, default: false },
+    isOnline: { type: Boolean, default: false }, // Real-time availability status
 
     // Identity Verification
     verificationStatus: {

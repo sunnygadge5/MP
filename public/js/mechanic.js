@@ -77,8 +77,79 @@ async function initMechanicDashboard() {
 
     await refreshMechanicDashboard();
 
+    // Setup Socket & Status Toggle
+    await setupMechanicAvailability();
+
     // Poll every 5s for real-time request incoming effect
     dashboardPollInterval = setInterval(refreshMechanicDashboard, 5000);
+}
+
+let mechanicSocket = null;
+
+async function setupMechanicAvailability() {
+    const toggle = document.getElementById('statusToggle');
+    if (!toggle) return;
+
+    let userId = null;
+    try {
+        const profile = await apiRequest('/profile');
+        if (profile) {
+            userId = profile._id;
+            updateToggleUI(profile.isOnline || false);
+        }
+    } catch (e) {
+        console.error('Error fetching profile for status', e);
+    }
+
+    toggle.addEventListener('change', async (e) => {
+        const isOnline = e.target.checked;
+        try {
+            const res = await apiRequest('/mechanic/set-status', {
+                method: 'POST',
+                body: JSON.stringify({ isOnline })
+            });
+            updateToggleUI(res.isOnline);
+            showToast(res.message, 'success');
+            
+            if (res.isOnline) {
+                connectMechanicSocket(userId);
+            } else {
+                if (mechanicSocket) mechanicSocket.disconnect();
+                mechanicSocket = null;
+            }
+        } catch (error) {
+            e.target.checked = !isOnline;
+            showToast(error.message, 'error');
+        }
+    });
+
+    // If initially online, connect socket
+    if (toggle.checked) {
+        connectMechanicSocket(userId);
+    }
+}
+
+function updateToggleUI(isOnline) {
+    const toggle = document.getElementById('statusToggle');
+    const label = document.getElementById('statusLabel');
+    if (toggle) toggle.checked = isOnline;
+    if (label) {
+        label.textContent = isOnline ? 'Online' : 'Offline';
+        label.style.color = isOnline ? 'var(--success, #22c55e)' : 'var(--text-secondary)';
+    }
+}
+
+function connectMechanicSocket(userId) {
+    if (mechanicSocket) return;
+    if (typeof io !== 'undefined') {
+        const url = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' 
+            ? 'http://localhost:5000' : '/';
+        mechanicSocket = io(url);
+        
+        mechanicSocket.on('connect', () => {
+             if (userId) mechanicSocket.emit('register', userId);
+        });
+    }
 }
 
 // Dedicated function to render requests in the new Request Sidebar

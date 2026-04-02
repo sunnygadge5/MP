@@ -2,8 +2,9 @@ const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const path = require('path');
+const http = require('http');
+const { Server } = require('socket.io');
 require('dotenv').config();
-
 const connectDB = require('./config/db');
 
 // Import routes
@@ -14,6 +15,33 @@ const serviceRoutes = require('./routes/service');
 const chatRoutes = require('./routes/chat');
 
 const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+    cors: {
+        origin: "*", // allow frontend access
+        methods: ["GET", "POST", "PUT", "DELETE"]
+    }
+});
+
+// Make io accessible in routes
+app.use((req, res, next) => {
+    req.io = io;
+    next();
+});
+
+io.on('connection', (socket) => {
+    console.log('User connected to socket:', socket.id);
+
+    // Provide a way to associate a socket with a user/mechanic ID
+    socket.on('register', (userId) => {
+        socket.join(userId);
+        console.log(`User ${userId} registered to socket ${socket.id}`);
+    });
+
+    socket.on('disconnect', () => {
+        console.log('User disconnected:', socket.id);
+    });
+});
 
 // Middleware
 app.use(cors());
@@ -40,7 +68,7 @@ app.get('/', (req, res) => {
 const PORT = process.env.PORT || 5000;
 
 connectDB().then(() => {
-    const server = app.listen(PORT, () => {
+    server.listen(PORT, () => {
         console.log(`Server running on http://localhost:${PORT}`);
     });
 

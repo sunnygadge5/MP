@@ -41,6 +41,82 @@ router.put('/admin/mechanics/:id/ban', auth, adminOnly, async (req, res) => {
     }
 });
 
+// POST /api/mechanic/set-status
+router.post('/mechanic/set-status', auth, mechanicOnly, async (req, res) => {
+    try {
+        const { isOnline } = req.body;
+        const mechanic = await Mechanic.findById(req.user.id);
+        if (!mechanic) {
+            return res.status(404).json({ message: 'Mechanic not found' });
+        }
+
+        mechanic.isOnline = isOnline;
+        await mechanic.save();
+
+        if (req.io) {
+            req.io.emit('mechanic_status_changed', {
+                mechanicId: mechanic._id,
+                isOnline,
+                location: mechanic.location,
+                name: mechanic.name,
+                shopName: mechanic.shopName,
+                services: mechanic.services,
+                rating: mechanic.rating
+            });
+        }
+
+        res.json({ message: `Status updated to ${isOnline ? 'Online' : 'Offline'}`, isOnline });
+    } catch (error) {
+        console.error('Set status error:', error);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// GET /api/available-mechanics?lat=&lng=&radius=
+router.get('/available-mechanics', async (req, res) => {
+    try {
+        const { lat, lng, radius } = req.query;
+
+        if (!lat || !lng) {
+            return res.status(400).json({ message: 'Latitude and longitude are required' });
+        }
+
+        const latitude = parseFloat(lat);
+        const longitude = parseFloat(lng);
+        const maxDistance = (parseFloat(radius) || 10) * 1000; // Convert km to meters
+
+        const mechanics = await Mechanic.find({
+            isBanned: { $ne: true },
+            isOnline: true,
+            location: {
+                $near: {
+                    $geometry: {
+                        type: 'Point',
+                        coordinates: [longitude, latitude]
+                    },
+                    $maxDistance: maxDistance
+                }
+            }
+        }).select('-password');
+
+        // Calculate distance for each mechanic
+        const mechanicsWithDistance = mechanics.map(mech => {
+            const mechObj = mech.toObject();
+            const distance = calculateDistance(
+                latitude, longitude,
+                mech.location.coordinates[1], mech.location.coordinates[0]
+            );
+            mechObj.distance = Math.round(distance * 10) / 10; // Round to 1 decimal
+            return mechObj;
+        });
+
+        res.json(mechanicsWithDistance);
+    } catch (error) {
+        console.error('Available mechanics search error:', error);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
 // GET /api/mechanics/nearby?lat=&lng=&radius=
 router.get('/mechanics/nearby', async (req, res) => {
     try {
